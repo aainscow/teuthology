@@ -337,6 +337,10 @@ Similarly, release builds have packages but no CI container. If a job uses
 the ``cephadm`` task, ``teuthology-suite`` asks the registry of the configured
 cephadm image (``defaults.cephadm.containers.image`` in the site config, or
 ``defaults``/``overrides`` in the job yaml) whether ``<image>:<sha1>`` exists.
-If it does not, a warning is logged; with ``--newest`` the sha1 is skipped and
-the next one is tried. If the registry cannot be queried, scheduling proceeds
-as if the container existed.
+If it does not, a warning is logged and the job is treated like one with
+missing packages: with ``--newest`` the sha1 is skipped and the next one is
+tried, and otherwise the run is not scheduled (unless
+``suite_allow_missing_packages`` is set) and the error names the image and
+the first such job. Leave out the jobs that use cephadm to schedule the rest.
+If the registry cannot be queried, scheduling proceeds as if the container
+existed.
