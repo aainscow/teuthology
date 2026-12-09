@@ -1009,7 +1009,7 @@ class TestContainerCheck(object):
     @patch('teuthology.suite.util.container_image_exists')
     @patch('teuthology.suite.util.package_version_for_hash')
     @patch('teuthology.suite.util.get_arch')
-    def test_no_newest_warns_but_schedules(
+    def test_no_newest_marks_cephadm_jobs_missing(
         self,
         m_get_arch,
         m_package_version_for_hash,
@@ -1027,20 +1027,44 @@ class TestContainerCheck(object):
         m_package_version_for_hash.return_value = 'ceph_version'
         m_container_image_exists.return_value = False
         jobs = [
+            ('plain', ['a.yml'], {'tasks': [{'install': None}, {'ceph': None}]}),
             ('cephadm', ['b.yml'], {'tasks': [{'cephadm': None}]}),
             ('cephadm2', ['c.yml'], {'tasks': [{'cephadm': None}]}),
         ]
         m_build_matrix.return_value = [(d, f) for d, f, _ in jobs]
 
         runobj, count = self._schedule(caplog, m_config_merge, jobs)
-        assert count == 2
+        assert count == 3
         assert runobj.base_config.sha1 == 'ceph_sha1'
-        # nothing marked missing: schedule_jobs must not fail the run
+        # the cephadm jobs can't run, so they count as missing packages and
+        # schedule_jobs refuses the run (unless missing packages are allowed)
         missing, to_schedule = m_schedule_jobs.call_args.args[:2]
-        assert missing == []
-        assert len(to_schedule) == 2
+        assert [j['desc'] for j in missing] == ['cephadm', 'cephadm2']
+        assert all(j['container_missing'] ==
+                   'quay.ceph.io/ceph-ci/ceph:ceph_sha1' for j in missing)
+        assert len(to_schedule) == 3
         warnings = [r.getMessage() for r in caplog.records
                     if r.levelno == logging.WARNING and 'no container' in r.getMessage()]
         # warned once, not once per job
         assert len(warnings) == 1
-        assert 'cephadm jobs will fail to pull it' in warnings[0]
+
+    @pytest.mark.parametrize('allow_missing', [False, True])
+    def test_schedule_jobs_names_missing_container(self, allow_missing):
+        job = dict(desc='cephadm', yaml={},
+                   container_missing='quay.ceph.io/ceph-ci/ceph:ceph_sha1')
+        orig_allow = config.suite_allow_missing_packages
+        config.suite_allow_missing_packages = allow_missing
+        try:
+            with self.make_run() as runobj, \
+                 patch('teuthology.suite.util.schedule_fail') as m_fail, \
+                 patch('teuthology.suite.run.Run.queue_job'):
+                runobj.args.dry_run = True
+                runobj.schedule_jobs([job], [job], 'name')
+        finally:
+            config.suite_allow_missing_packages = orig_allow
+        if allow_missing:
+            m_fail.assert_not_called()
+        else:
+            msg = m_fail.call_args.args[0]
+            assert 'quay.ceph.io/ceph-ci/ceph:ceph_sha1' in msg
+            assert '(for cephadm)' in msg

@@ -220,8 +220,6 @@ class Run(object):
                f"passed package build?")
         if newest:
             msg += f" Moving on to the next sha1 of {self.base_config.branch}"
-        else:
-            msg += " cephadm jobs will fail to pull it"
         log.warning(msg)
 
     def make_run_name(self):
@@ -704,15 +702,17 @@ class Run(object):
                 elif self.uses_cephadm(parsed_yaml.get('tasks')) and \
                         self.container_missing(sha1, flavor):
                     # Packages exist but the ceph-ci container does not, e.g.
-                    # a release build (CI_CONTAINER=false). Warn once per
-                    # sha1/flavor; in newest mode treat it like missing
-                    # packages so we back off to the next sha1.
+                    # a release build (CI_CONTAINER=false) or a failed
+                    # container build. The job can't run, so treat it like
+                    # one with missing packages: in newest mode back off to
+                    # the next sha1, otherwise refuse to schedule the run.
                     if (sha1, flavor) not in containers_warned:
                         containers_warned.add((sha1, flavor))
                         self.warn_missing_container(sha1, flavor, newest)
+                    jobs_missing_packages.append(job)
+                    job['container_missing'] = \
+                        self.cephadm_container_ref(sha1, flavor)
                     if newest:
-                        jobs_missing_packages.append(job)
-                        job['container_missing'] = True
                         return jobs_missing_packages, []
 
             jobs_to_schedule.append(job)
@@ -738,9 +738,17 @@ class Run(object):
                 if job in jobs_missing_packages:
                     log_prefix = "Missing Packages: "
                     if not config.suite_allow_missing_packages:
+                        if job.get('container_missing'):
+                            msg = ("At least one job deploys with cephadm and "
+                                   "needs a container that doesn't exist: "
+                                   f"{job['container_missing']} (for "
+                                   f"{job['desc']}). Rebuild the container, or "
+                                   "leave out the jobs that use cephadm.")
+                        else:
+                            msg = ("At least one job needs packages that don't "
+                                   f"exist for hash {self.base_config.sha1}.")
                         util.schedule_fail(
-                            "At least one job needs packages that don't exist "
-                            f"for hash {self.base_config.sha1}.",
+                            msg,
                             name,
                             dry_run=self.args.dry_run,
                         )

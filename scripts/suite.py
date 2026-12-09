@@ -54,7 +54,9 @@ Standard arguments:
                               cephadm, a sha1 with packages but no
                               container in the configured cephadm image
                               registry (e.g. a release build) is skipped
-                              with a warning too.
+                              with a warning too. Without --newest such a
+                              sha1 is refused like one with missing
+                              packages.
   -k <kernel>, --kernel <kernel>
                               The kernel branch to run against,
                               use 'none' to bypass kernel task.
