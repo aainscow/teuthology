@@ -346,6 +346,35 @@ def _registry_bearer_token(www_authenticate, repo):
 
 
 @functools.lru_cache()
+def shaman_container_images(endpoint, branch, sha1, flavor='default'):
+    """
+    The container images that shaman's builds of this ceph sha1 and flavor
+    say were pushed (their container_image field).
+
+    :returns: a frozenset of image:tag names; empty if the builds report on
+              containers but none has been pushed yet; None if no build
+              reports on one (an older shaman or pipeline, or older builds)
+              or shaman could not be asked - callers then ask the registry.
+    """
+    url = f"{endpoint.rstrip('/')}/builds/ceph/{branch}/{sha1}/"
+    try:
+        resp = requests.get(url, timeout=30)
+        resp.raise_for_status()
+        builds = resp.json()
+    except (requests.RequestException, ValueError) as exc:
+        log.warning("Could not ask shaman which containers %s has: %s",
+                    sha1, exc)
+        return None
+    reported = [
+        b['container_image'] for b in builds
+        if b.get('flavor') == flavor and b.get('container_image') is not None
+    ]
+    if not reported:
+        return None
+    return frozenset(image for image in reported if image)
+
+
+@functools.lru_cache()
 def container_image_exists(image, tag):
     """
     Ask the registry (OCI distribution / Docker registry v2 API) whether

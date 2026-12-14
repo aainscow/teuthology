@@ -358,3 +358,39 @@ class TestContainerImageExists(object):
         util.container_image_exists('quay.ceph.io/ceph-ci/ceph', 'abc')
         util.container_image_exists('quay.ceph.io/ceph-ci/ceph', 'abc')
         assert m_head.call_count == 1
+
+
+class TestShamanContainerImages(object):
+    def setup_method(self):
+        util.shaman_container_images.cache_clear()
+
+    @pytest.mark.parametrize(
+        ['builds', 'expected'],
+        [
+            # older shaman: no such field
+            ([dict(flavor='default')], None),
+            # builds from before the pipeline reported containers
+            ([dict(flavor='default', container_image=None)], None),
+            # reported, nothing pushed yet
+            ([dict(flavor='default', container_image='')], frozenset()),
+            # one base image pushed, another one still building
+            ([dict(flavor='default', container_image='q/ceph:abc'),
+              dict(flavor='default', container_image='')],
+             frozenset(['q/ceph:abc'])),
+            # another flavor's image doesn't count
+            ([dict(flavor='debug', container_image='q/ceph:abc-debug')], None),
+        ]
+    )
+    @patch('teuthology.suite.util.requests.get')
+    def test_images(self, m_get, builds, expected):
+        m_get.return_value.json.return_value = builds
+        assert util.shaman_container_images(
+            'https://shaman.example/api/', 'main', 'abc') == expected
+        assert m_get.call_args.args[0] == \
+            'https://shaman.example/api/builds/ceph/main/abc/'
+
+    @patch('teuthology.suite.util.requests.get')
+    def test_unreachable(self, m_get):
+        m_get.side_effect = util.requests.ConnectionError('nope')
+        assert util.shaman_container_images(
+            'https://shaman.example/api', 'main', 'abc') is None

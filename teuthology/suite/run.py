@@ -11,7 +11,7 @@ from pathlib import Path
 
 from humanfriendly import format_timespan
 
-from teuthology import repo_utils, schedule
+from teuthology import packaging, repo_utils, schedule
 import teuthology.beanstalk
 
 from teuthology.config import config, JobConfig
@@ -203,13 +203,27 @@ class Run(object):
 
     def container_missing(self, sha1, flavor='default'):
         """
-        True if the registry says the cephadm container for this sha1 does
-        not exist. False if it exists, is not applicable, or the registry
-        could not be queried (we do not hold up scheduling on a guess).
+        True if the cephadm container for this sha1 does not exist: shaman
+        says its builds pushed none, or, when shaman doesn't know, the
+        registry says so. False if it exists, is not applicable, or neither
+        could tell (we do not hold up scheduling on a guess).
         """
         ref = self.cephadm_container_ref(sha1, flavor)
         if ref is None:
             return False
+        shaman = packaging._package_source_config(self.extra_config, 'shaman')
+        pushed = util.shaman_container_images(
+            shaman.get('endpoint', 'https://shaman.ceph.com/api/'),
+            self.base_config.branch, sha1, flavor)
+        if pushed is not None:
+            log.debug("shaman's builds of %s list as pushed: %s",
+                      sha1, ', '.join(sorted(pushed)) or 'no container')
+            if ref in pushed:
+                return False
+            if not pushed:
+                # reported, but not pushed (yet): building, failed or skipped
+                return True
+        log.debug("asking the registry for %s", ref)
         image, tag = ref.rsplit(':', 1)
         return util.container_image_exists(image, tag) is False
 

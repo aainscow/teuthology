@@ -857,10 +857,15 @@ class TestContainerCheck(object):
         self.p_hash_only_in_pulp = patch(
             'teuthology.suite.util.hash_only_in_pulp', return_value=False)
         self.p_hash_only_in_pulp.start()
+        # shaman doesn't know unless a test says otherwise
+        self.p_shaman_images = patch(
+            'teuthology.suite.util.shaman_container_images', return_value=None)
+        self.m_shaman_images = self.p_shaman_images.start()
 
     def teardown_method(self):
         config.defaults = self.orig_defaults
         self.p_hash_only_in_pulp.stop()
+        self.p_shaman_images.stop()
 
     @contextlib.contextmanager
     def make_run(self):
@@ -915,6 +920,31 @@ class TestContainerCheck(object):
                    return_value=exists) as m_exists:
             assert runobj.container_missing('abc') is missing
             m_exists.assert_called_once_with('quay.ceph.io/ceph-ci/ceph', 'abc')
+
+    @pytest.mark.parametrize(
+        ['pushed', 'exists', 'missing', 'asks_registry'],
+        [
+            # shaman has the image the job will pull
+            (frozenset(['quay.ceph.io/ceph-ci/ceph:abc']), None, False, False),
+            # shaman's builds report a container but pushed none
+            (frozenset(), True, True, False),
+            # shaman has only other images (another base or registry)
+            (frozenset(['quay.ceph.io/ceph-ci/ceph:abc-centos-stream9']),
+             False, True, True),
+            # shaman doesn't know
+            (None, True, False, True),
+        ]
+    )
+    def test_container_missing_asks_shaman_first(
+            self, pushed, exists, missing, asks_registry):
+        self.m_shaman_images.return_value = pushed
+        with self.make_run() as runobj, \
+             patch('teuthology.suite.util.container_image_exists',
+                   return_value=exists) as m_exists:
+            assert runobj.container_missing('abc') is missing
+        self.m_shaman_images.assert_called_once_with(
+            'https://shaman.ceph.com/api/', 'tentacle', 'abc', 'default')
+        assert m_exists.called is asks_registry
 
     def test_warning_text(self, caplog):
         with self.make_run() as runobj:
